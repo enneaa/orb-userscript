@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         orb
 // @namespace    orb-floating
-// @version      2.1.7
+// @version      2.1.8
 // @description  悬浮球:翻页/记录/剪藏/翻译/对话 + 划词批注/划词/对话/搜索
 // @author       orb
 // @match        *://*/*
@@ -13,6 +13,18 @@
 // @grant        GM_deleteValue
 // @grant        GM_addValueChangeListener
 // @connect      *
+// @connect      api.dida365.com
+// @connect      api.github.com
+// @connect      gitee.com
+// @connect      api.openai.com
+// @connect      api.anthropic.com
+// @connect      translate.alibaba.com
+// @connect      transmart.qq.com
+// @connect      edge.microsoft.com
+// @connect      dav.jianguoyun.com
+// @connect      127.0.0.1
+// @connect      localhost
+// @connect      self
 // @run-at       document-idle
 // @noframes
 // ==/UserScript==
@@ -890,18 +902,57 @@
   // §5  GM_* WRAPPER  (network + clipboard)
   // ============================================================
   const GM = {
+    // fetch 兜底：部分浏览器（如 Via）的 GM_xmlhttpRequest 对特定域名会直接 onerror，
+    // 而目标服务若允许 CORS（如滴答 API 返回 Access-Control-Allow-Origin: *），
+    // 就用页面上下文的 fetch 再试一次，避免整条保存链路直接不可用。
+    _fetchFallback(opts) {
+      const f = (typeof fetch === 'function') ? fetch : null;
+      if (!f) return Promise.reject(new Error('fetch 不可用'));
+      const method = String((opts && opts.method) || 'GET').toUpperCase();
+      const timeoutMs = (opts && opts.timeout) || 45000;
+      const init = { method: method, headers: (opts && opts.headers) || {} };
+      if (opts && opts.data != null && method !== 'GET' && method !== 'HEAD') init.body = opts.data;
+      let ctrl = null;
+      try {
+        if (typeof AbortController === 'function') { ctrl = new AbortController(); init.signal = ctrl.signal; }
+      } catch (e) { /* ignore */ }
+      let timer = null;
+      const guard = new Promise((_, rej) => {
+        timer = setTimeout(() => {
+          try { if (ctrl) ctrl.abort(); } catch (e) { /* ignore */ }
+          rej(new Error('fetch timeout ' + timeoutMs + 'ms'));
+        }, timeoutMs);
+      });
+      const run = f(opts.url, init).then((res) => res.text().then((text) => ({
+        status: res.status,
+        response: text,
+        responseText: text,
+        finalUrl: res.url || opts.url,
+      })));
+      return Promise.race([run, guard]).then(
+        (v) => { if (timer) clearTimeout(timer); return v; },
+        (e) => { if (timer) clearTimeout(timer); throw e; }
+      );
+    },
     request(opts) {
       // Returns a Promise<{status, response, responseText, finalUrl}>.
       return new Promise((resolve, reject) => {
+        // GM 层失败 → 尝试 fetch 兜底；两者都失败时把原因合在一起报出
+        const fallback = (reason) => {
+          GM._fetchFallback(opts).then(resolve, (e2) => {
+            const m2 = (e2 && e2.message) ? e2.message : String(e2);
+            reject(new Error(reason + ' | fetch 兜底失败: ' + m2));
+          });
+        };
         if (typeof GM_xmlhttpRequest !== 'function') {
-          return reject(new Error('GM_xmlhttpRequest unavailable'));
+          return fallback('GM_xmlhttpRequest 不可用');
         }
         let done = false;
         const timeoutMs = (opts && opts.timeout) || 45000;
         const timer = setTimeout(() => {
           if (done) return;
           done = true;
-          reject(new Error('timeout after ' + timeoutMs + 'ms'));
+          fallback('timeout after ' + timeoutMs + 'ms');
         }, timeoutMs);
         try {
           GM_xmlhttpRequest({
@@ -914,8 +965,14 @@
               if (done) return;
               done = true;
               clearTimeout(timer);
+              const st = (resp && resp.status) || 0;
+              // status 0：请求被浏览器层拦截（常见于未授权域名），同样走兜底
+              if (!st) {
+                const d = (resp && (resp.error || resp.statusText)) || '';
+                return fallback('network error: ' + (d || 'unknown') + ' (status 0)');
+              }
               resolve({
-                status: resp.status || 0,
+                status: st,
                 response: resp.response,
                 responseText: resp.responseText,
                 finalUrl: resp.finalUrl || opts.url,
@@ -925,20 +982,22 @@
               if (done) return;
               done = true;
               clearTimeout(timer);
-              reject(new Error('network error: ' + (e && e.error ? e.error : 'unknown')));
+              const d = (e && (e.error || e.message)) || '';
+              const st = (e && e.status) || 0;
+              fallback('network error: ' + (d || 'unknown') + (st ? ' (status ' + st + ')' : ''));
             },
             ontimeout() {
               if (done) return;
               done = true;
               clearTimeout(timer);
-              reject(new Error('timeout'));
+              fallback('GM timeout ' + timeoutMs + 'ms');
             },
           });
         } catch (e) {
           if (done) return;
           done = true;
           clearTimeout(timer);
-          reject(e);
+          fallback('GM 调用异常: ' + ((e && e.message) || e));
         }
       });
     },
@@ -4103,7 +4162,7 @@ textarea:focus{border-color:#6a85ff;box-shadow:0 0 0 2px rgba(106,133,255,.18);}
 
   // Expose a small public surface for debugging / tests
   if (typeof globalThis !== 'undefined') {
-    globalThis.__ORB__ = { Pure, Storage, Config, Services, Icons, State, FloatBtn, SubBalls, AIDialog, Actions, PageTrans, SearchPop, InputPanel, Panel, Toast, ensureClipLibs };
+    globalThis.__ORB__ = { Pure, Storage, Config, Services, Icons, State, FloatBtn, SubBalls, AIDialog, Actions, PageTrans, SearchPop, InputPanel, Panel, Toast, ensureClipLibs, GM };
   }
 
   // Run if in browser
