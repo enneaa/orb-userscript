@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         orb
 // @namespace    orb-floating
-// @version      2.1.9
+// @version      2.2.0
 // @description  悬浮球:翻页/记录/剪藏/翻译/对话 + 划词批注/划词/对话/搜索
 // @author       orb
 // @match        *://*/*
@@ -881,6 +881,7 @@
     mode: 'global',            // 'global' | 'selection'
     busy: null,                // null | {kind, abort, startedAt}
     selectionText: '',
+    selectionRange: null,      // 最近一次非空选区的克隆（站点点击浮球常会清掉选区，需提前留底）
   };
   function isBusy() { return !!State.busy; }
   function canStart(kind) {
@@ -1603,6 +1604,8 @@
       select: ic('<path d="M5 4h1a3 3 0 0 1 3 3 3 3 0 0 1 3-3h1"/><path d="M13 20h-1a3 3 0 0 1-3-3 3 3 0 0 1-3 3H5"/><path d="M5 16H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h1"/><path d="M13 8h7a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-7"/><path d="M9 7v10"/>'),
       // 搜索:lucide Search(放大镜)
       search: ic('<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>'),
+      // 暂存:lucide Plus(加号)
+      stash: ic('<path d="M5 12h14"/><path d="M12 5v14"/>'),
     };
   })();
   // 图标缓存
@@ -1651,10 +1654,49 @@
 .orb-input{position:fixed;z-index:2147483647;}
 .orb-input textarea{width:100%;min-height:90px;border:1px solid #d1d5db;border-radius:8px;padding:6px 8px;font-size:13px;resize:vertical;font-family:inherit;background:#fff;color:#222;}
 .orb-trans-line{color:#6b7280;font-size:.92em;line-height:1.5;margin-top:4px;}
+/* === 页面高亮（CSS Custom Highlight API，不改 DOM） === */
+::highlight(orb-hl){background-color:rgba(255,214,64,.45);text-decoration:underline 1px rgba(214,158,0,.35);}
+/* === 主球上的暂存角标 === */
+.orb-sub.orb-main-ball .orb-badge{position:absolute;top:-3px;right:-3px;min-width:15px;height:15px;padding:0 4px;box-sizing:border-box;border-radius:8px;background:#ff4b6e;color:#fff;font-size:10px;line-height:15px;text-align:center;font-weight:600;display:none;pointer-events:auto;box-shadow:0 1px 3px rgba(0,0,0,.3);}
+/* === 高亮详情卡 === */
+.orb-hl-card{position:fixed;z-index:2147483647;width:236px;box-sizing:border-box;background:#fff;color:#1f2430;border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:10px 12px;font-size:12px;line-height:1.5;font-family:inherit;opacity:0;transform:translateY(4px);transition:opacity .16s ease,transform .16s ease;pointer-events:auto;}
+.orb-hl-card.show{opacity:1;transform:translateY(0);}
+.orb-hl-card .orb-hl-q{color:#6b7280;border-left:2px solid #ffd640;padding-left:8px;margin-bottom:6px;max-height:88px;overflow:auto;word-break:break-word;}
+.orb-hl-card .orb-hl-n{white-space:pre-wrap;word-break:break-word;max-height:120px;overflow:auto;margin-bottom:8px;}
+.orb-hl-card .orb-hl-bar{display:flex;gap:8px;justify-content:flex-end;}
+.orb-hl-card .orb-hl-btn{cursor:pointer;padding:3px 8px;border-radius:6px;background:#f1f3f8;color:#4b5563;}
+.orb-hl-card .orb-hl-btn:hover{background:#5b6cff;color:#fff;}
+.orb-hl-card .orb-hl-btn.danger:hover{background:#ff4b4b;}
+/* === 划选暂存面板 === */
+.orb-stash-pop{position:fixed;z-index:2147483647;width:260px;max-height:60vh;box-sizing:border-box;background:#fff;color:#1f2430;border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.2);display:flex;flex-direction:column;font-size:12px;overflow:hidden;opacity:0;transform:translateX(6px) scale(.97);transition:opacity .16s ease,transform .16s ease;}
+.orb-stash-pop.show{opacity:1;transform:translateX(0) scale(1);}
+.orb-stash-pop .orb-sp-hd{padding:8px 10px;font-weight:600;border-bottom:1px solid #eef0f5;display:flex;justify-content:space-between;align-items:center;gap:8px;}
+.orb-stash-pop .orb-sp-clr{cursor:pointer;color:#9aa1ad;font-weight:400;}
+.orb-stash-pop .orb-sp-clr:hover{color:#ff4b4b;}
+.orb-stash-pop .orb-sp-list{overflow:auto;padding:6px 10px;flex:1;min-height:0;}
+.orb-stash-pop .orb-sp-item{padding:6px 0;border-bottom:1px solid #f4f5f9;display:flex;gap:8px;align-items:flex-start;}
+.orb-stash-pop .orb-sp-item:last-child{border-bottom:0;}
+.orb-stash-pop .orb-sp-txt{flex:1;white-space:pre-wrap;word-break:break-word;max-height:72px;overflow:auto;color:#374151;}
+.orb-stash-pop .orb-sp-del{cursor:pointer;color:#9aa1ad;flex:0 0 auto;font-size:14px;line-height:1;padding:0 2px;}
+.orb-stash-pop .orb-sp-del:hover{color:#ff4b4b;}
+.orb-stash-pop .orb-sp-ft{padding:8px 10px;border-top:1px solid #eef0f5;display:flex;gap:8px;justify-content:flex-end;}
+.orb-stash-pop .orb-sp-btn{cursor:pointer;padding:4px 10px;border-radius:6px;background:#f1f3f8;color:#4b5563;}
+.orb-stash-pop .orb-sp-btn.primary{background:#5b6cff;color:#fff;}
+.orb-stash-pop .orb-sp-btn:hover{opacity:.88;}
+.orb-stash-pop .orb-sp-empty{padding:18px 0;text-align:center;color:#9aa1ad;}
 @keyframes orb-pulse{0%,100%{box-shadow:0 0 0 0 rgba(91,108,255,.45),0 4px 14px rgba(0,0,0,.18);}50%{box-shadow:0 0 0 8px rgba(91,108,255,0),0 4px 18px rgba(0,0,0,.22);}}
 
 
 @media (prefers-color-scheme: dark){
+::highlight(orb-hl){background-color:rgba(255,214,64,.32);text-decoration-color:rgba(255,214,64,.5);}
+.orb-hl-card{background:#1d1f28;color:#e5e7eb;box-shadow:0 8px 28px rgba(0,0,0,.55);}
+.orb-hl-card .orb-hl-q{color:#9aa1ad;}
+.orb-hl-card .orb-hl-btn{background:#2a2d38;color:#c7ccd4;}
+.orb-stash-pop{background:#1d1f28;color:#e5e7eb;box-shadow:0 8px 28px rgba(0,0,0,.55);}
+.orb-stash-pop .orb-sp-hd,.orb-stash-pop .orb-sp-ft{border-color:#2a2d38;}
+.orb-stash-pop .orb-sp-item{border-color:#262933;}
+.orb-stash-pop .orb-sp-txt{color:#c7ccd4;}
+.orb-stash-pop .orb-sp-btn{background:#2a2d38;color:#c7ccd4;}
 .orb-sub{background:#1d1f28;color:#c7ccd4;}
   .orb-sub.orb-main-ball{box-shadow:0 4px 14px rgba(0,0,0,.5);}
   .orb-sub.orb-main-ball:hover{box-shadow:0 6px 20px rgba(0,0,0,.6);}
@@ -3109,11 +3151,21 @@ textarea:focus{border-color:#6a85ff;box-shadow:0 0 0 2px rgba(106,133,255,.18);}
       ball.setAttribute('role', 'button');
       ball.setAttribute('aria-label', 'orb 悬浮球');
       ball.setAttribute('tabindex', '0');
-      ball.innerHTML = '<span class="orb-fab-icon">' + Icons.chevronUp + '</span>';
+      ball.innerHTML = '<span class="orb-fab-icon">' + Icons.chevronUp + '</span><span class="orb-badge" role="button" aria-label="划选暂存"></span>';
       this.host.appendChild(ball);
       (document.body || document.documentElement).appendChild(this.host);
       this.ball = ball;
       this._topPct = (Config.data.ball && Config.data.ball.topPct) || 0.45;
+      // 暂存角标：点开暂存面板，不触发主球的展开/收起
+      const badge = ball.querySelector('.orb-badge');
+      if (badge) {
+        badge.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); });
+        badge.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          ev.preventDefault();
+          StashPop.show({ x: this.x(), y: this.y() });
+        });
+      }
       this._applyPos();
       this._bind();
       // 窗口尺寸变化后重新钳位,防止球飞出可视区域
@@ -3233,6 +3285,495 @@ textarea:focus{border-color:#6a85ff;box-shadow:0 0 0 2px rgba(106,133,255,.18);}
   };
 
   // ============================================================
+  // §19.5  HIGHLIGHTS  (页面内高亮持久化：批注留在原文上，重进自动恢复)
+  // 定位模型参考 W3C TextQuoteSelector：exact + prefix/suffix + 全局字符偏移。
+  // 渲染优先 CSS Custom Highlight API（不改 DOM、不干扰页面事件）。
+  // ============================================================
+  const Highlights = {
+    MAX: 500,
+    PAD: 32,
+    NAME: 'orb-hl',
+    items: [],          // 当前 URL 的高亮条目
+    hits: [],           // 已成功定位的 [{id, s, e}]
+    _supports: null,
+    _pending: false,    // 还有条目没定位到 → 值得在 DOM 变化后重试
+    _observer: null,
+
+    supported() {
+      if (this._supports !== null) return this._supports;
+      try {
+        this._supports = (typeof Highlight === 'function' && typeof CSS !== 'undefined' && CSS && CSS.highlights && typeof CSS.highlights.set === 'function');
+      } catch (e) { this._supports = false; }
+      return this._supports;
+    },
+    url() { return String(location.href || '').split('#')[0]; },
+    _key() { return 'hl:' + Pure.hash(this.url()); },
+
+    load() {
+      let raw = null;
+      try { raw = Storage.get(this._key(), null); } catch (e) { raw = null; }
+      if (raw && raw.url === this.url() && Array.isArray(raw.items)) {
+        this.items = raw.items.filter((it) => it && it.id && typeof it.exact === 'string' && it.exact);
+      } else {
+        this.items = [];
+      }
+      this.hits = [];
+      return this.items;
+    },
+    persist() {
+      try { Storage.set(this._key(), { v: 1, url: this.url(), items: this.items }); } catch (e) { /* ignore */ }
+    },
+
+    // 建立"可见文本 → 全局字符偏移"的索引
+    _buildIndex() {
+      const root = document.body || document.documentElement;
+      const nodes = [], offsets = [];
+      let total = 0;
+      if (!root) return { nodes: nodes, offsets: offsets, text: '' };
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+        acceptNode(n) {
+          const p = n.parentElement;
+          if (!p) return NodeFilter.FILTER_REJECT;
+          const tag = p.tagName;
+          if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEXTAREA') return NodeFilter.FILTER_REJECT;
+          if (!n.data || !n.data.length) return NodeFilter.FILTER_REJECT;
+          try { if (p.closest('.orb-root,[data-orb-panel]')) return NodeFilter.FILTER_REJECT; } catch (e) { /* ignore */ }
+          return NodeFilter.FILTER_ACCEPT;
+        },
+      });
+      while (walker.nextNode()) {
+        const t = walker.currentNode;
+        nodes.push(t); offsets.push(total);
+        total += t.data.length;
+      }
+      return { nodes: nodes, offsets: offsets, text: nodes.map((n) => n.data).join('') };
+    },
+    // 把 (container, offset) 折算成全局字符偏移
+    _offsetOf(container, offset, idx) {
+      if (container && container.nodeType === 3) {
+        const i = idx.nodes.indexOf(container);
+        if (i >= 0) return idx.offsets[i] + offset;
+      }
+      try {
+        const r = document.createRange();
+        r.selectNodeContents(document.body);
+        r.setEnd(container, offset);
+        return Math.min(idx.text.length, r.toString().length);
+      } catch (e) { return null; }
+    },
+    capture(range) {
+      if (!range) return null;
+      const idx = this._buildIndex();
+      const s = this._offsetOf(range.startContainer, range.startOffset, idx);
+      const e = this._offsetOf(range.endContainer, range.endOffset, idx);
+      if (s == null || e == null || e <= s) return null;
+      const exact = idx.text.slice(s, e);
+      if (!exact || !exact.trim()) return null;
+      if (exact.length > 4000) return null;
+      return {
+        exact: exact,
+        prefix: idx.text.slice(Math.max(0, s - this.PAD), s),
+        suffix: idx.text.slice(e, Math.min(idx.text.length, e + this.PAD)),
+        start: s,
+        end: e,
+      };
+    },
+    // 先按偏移校验，失败再全文检索，多处命中用前后文消歧，最后取离原偏移最近的
+    _resolve(entry, idx) {
+      const exact = entry.exact;
+      if (!exact) return null;
+      if (typeof entry.start === 'number' && entry.start >= 0 &&
+          idx.text.slice(entry.start, entry.start + exact.length) === exact) {
+        return [entry.start, entry.start + exact.length];
+      }
+      const found = [];
+      let i = idx.text.indexOf(exact);
+      let guard = 0;
+      while (i !== -1 && guard < 64) { found.push(i); i = idx.text.indexOf(exact, i + 1); guard++; }
+      if (!found.length) return null;
+      if (found.length === 1) return [found[0], found[0] + exact.length];
+      const pre = String(entry.prefix || '').slice(-16);
+      const suf = String(entry.suffix || '').slice(0, 16);
+      const okHits = found.filter((s) => {
+        const a = idx.text.slice(Math.max(0, s - 16), s);
+        const b = idx.text.slice(s + exact.length, s + exact.length + 16);
+        return (!pre || a.endsWith(pre)) && (!suf || b.startsWith(suf));
+      });
+      const pool = okHits.length ? okHits : found;
+      const base = typeof entry.start === 'number' ? entry.start : 0;
+      pool.sort((a, b) => Math.abs(a - base) - Math.abs(b - base));
+      return [pool[0], pool[0] + exact.length];
+    },
+    _rangeAt(idx, start, end) {
+      if (!idx.nodes.length) return null;
+      const locate = (off) => {
+        if (off >= idx.text.length) {
+          const n = idx.nodes[idx.nodes.length - 1];
+          return { node: n, offset: n.data.length };
+        }
+        let lo = 0, hi = idx.nodes.length - 1;
+        while (lo < hi) {
+          const mid = (lo + hi + 1) >> 1;
+          if (idx.offsets[mid] <= off) lo = mid; else hi = mid - 1;
+        }
+        return { node: idx.nodes[lo], offset: off - idx.offsets[lo] };
+      };
+      const a = locate(start), b = locate(end);
+      try {
+        const r = document.createRange();
+        r.setStart(a.node, Math.min(a.offset, a.node.data.length));
+        r.setEnd(b.node, Math.min(b.offset, b.node.data.length));
+        return r;
+      } catch (e) { return null; }
+    },
+    render() {
+      if (!this.supported()) { this.hits = []; return 0; }
+      const idx = this._buildIndex();
+      const ranges = [];
+      this.hits = [];
+      this.items.forEach((it) => {
+        const pos = this._resolve(it, idx);
+        if (!pos) return;
+        const r = this._rangeAt(idx, pos[0], pos[1]);
+        if (!r) return;
+        ranges.push(r);
+        this.hits.push({ id: it.id, s: pos[0], e: pos[1] });
+      });
+      try {
+        if (ranges.length) CSS.highlights.set(this.NAME, new Highlight(...ranges));
+        else CSS.highlights.delete(this.NAME);
+      } catch (e) { /* ignore */ }
+      this._pending = ranges.length < this.items.length;
+      return ranges.length;
+    },
+    add(range, note) {
+      if (this.items.length >= this.MAX) {
+        Toast.show('本页高亮已达上限（' + this.MAX + ' 条）', 3000, 'error');
+        return null;
+      }
+      const cap = this.capture(range);
+      if (!cap) { Toast.show('这段选区太长或结构特殊，未能加高亮', 3000, 'error'); return null; }
+      const dup = this.items.find((it) => it.exact === cap.exact && Math.abs((it.start || 0) - cap.start) <= 2);
+      if (dup) {
+        dup.note = String(note || '');
+        dup.ts = Date.now();
+        this.persist();
+        this.render();
+        return dup;
+      }
+      cap.id = 'h' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      cap.note = String(note || '');
+      if (!this.supported() && !this._warned) {
+        this._warned = true;
+        Toast.show('已记录批注，但当前浏览器不支持页面内高亮', 3200, 'info');
+      }
+      cap.ts = Date.now();
+      this.items.push(cap);
+      this.persist();
+      this.render();
+      return cap;
+    },
+    remove(id) {
+      const i = this.items.findIndex((it) => it.id === id);
+      if (i < 0) return false;
+      this.items.splice(i, 1);
+      this.persist();
+      this.render();
+      return true;
+    },
+    hitAt(off) {
+      for (let i = 0; i < this.hits.length; i++) {
+        if (off >= this.hits[i].s && off < this.hits[i].e) return this.hits[i];
+      }
+      return null;
+    },
+    _bindClick() {
+      if (this._bound) return;
+      this._bound = true;
+      const self = this;
+      document.addEventListener('click', (ev) => {
+        try {
+          if (!self.hits.length) return;
+          const t = ev.target;
+          if (t && t.closest && t.closest('.orb-root,[data-orb-panel],.orb-hl-card')) return;
+          let cr = null;
+          if (document.caretRangeFromPoint) {
+            cr = document.caretRangeFromPoint(ev.clientX, ev.clientY);
+          } else if (document.caretPositionFromPoint) {
+            const pos = document.caretPositionFromPoint(ev.clientX, ev.clientY);
+            if (pos && pos.offsetNode) {
+              cr = document.createRange();
+              cr.setStart(pos.offsetNode, pos.offset);
+              cr.collapse(true);
+            }
+          }
+          if (!cr) return;
+          const idx = self._buildIndex();
+          const off = self._offsetOf(cr.startContainer, cr.startOffset, idx);
+          if (off == null) return;
+          const hit = self.hitAt(off);
+          if (hit) HlPop.show(hit.id, ev.clientX, ev.clientY);
+        } catch (e) { /* ignore */ }
+      }, true);
+    },
+    init() {
+      this.load();
+      if (!this.items.length) { this._bindClick(); return; }
+      const self = this;
+      const paint = () => { try { self.render(); } catch (e) { /* ignore */ } };
+      setTimeout(paint, 600);
+      setTimeout(paint, 1600);
+      setTimeout(paint, 3500);
+      // 延迟渲染 / 无限滚动的增量补画：只在对不齐时重算，并做 900ms 去抖
+      try {
+        let tm = null;
+        this._observer = new MutationObserver(() => {
+          if (!self._pending) return;
+          if (tm) clearTimeout(tm);
+          tm = setTimeout(() => { if (self._pending) paint(); }, 900);
+        });
+        this._observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
+      } catch (e) { /* ignore */ }
+      // SPA 路由：URL 变了就换一批高亮
+      let last = this.url();
+      setInterval(() => {
+        const cur = self.url();
+        if (cur === last) return;
+        last = cur;
+        self.load();
+        paint();
+      }, 1200);
+      this._bindClick();
+    },
+  };
+
+  // 高亮详情卡：显示批注内容，可复制/删除
+  const HlPop = {
+    host: null,
+    _cleanup: null,
+    show(id, x, y) {
+      this.hide();
+      const it = Highlights.items.find((v) => v.id === id);
+      if (!it) return;
+      const host = document.createElement('div');
+      host.className = 'orb-hl-card';
+      host.setAttribute('data-orb-panel', '1');
+      const q = document.createElement('div');
+      q.className = 'orb-hl-q';
+      q.textContent = it.exact.length > 90 ? it.exact.slice(0, 90) + '…' : it.exact;
+      host.appendChild(q);
+      if (it.note) {
+        const n = document.createElement('div');
+        n.className = 'orb-hl-n';
+        n.textContent = it.note;
+        host.appendChild(n);
+      }
+      const bar = document.createElement('div');
+      bar.className = 'orb-hl-bar';
+      const mk = (text, cls, fn) => {
+        const b = document.createElement('span');
+        b.className = 'orb-hl-btn' + (cls ? ' ' + cls : '');
+        b.textContent = text;
+        b.onclick = (ev) => { ev.stopPropagation(); fn(); };
+        return b;
+      };
+      bar.appendChild(mk('复制', '', () => {
+        const quoted = it.exact.split('\n').map((l) => '> ' + l).join('\n');
+        const txt = quoted + (it.note ? '\n\n' + it.note : '') + '\n\n来源: ' + Highlights.url();
+        const okc = GM.setClipboard(txt);
+        Toast.show(okc ? '已复制' : '复制失败', 1600, okc ? 'info' : 'error');
+      }));
+      bar.appendChild(mk('删除', 'danger', () => {
+        Highlights.remove(id);
+        this.hide();
+        Toast.show('已删除这条高亮', 1600);
+      }));
+      host.appendChild(bar);
+      this.host = host;
+      document.body.appendChild(host);
+      requestAnimationFrame(() => {
+        const w = 236, h = host.offsetHeight;
+        const tx = Math.max(10, Math.min(window.innerWidth - w - 10, x - w / 2));
+        let ty = y + 14;
+        if (ty + h > window.innerHeight - 10) ty = Math.max(10, y - h - 14);
+        host.style.left = tx + 'px';
+        host.style.top = ty + 'px';
+        host.classList.add('show');
+      });
+      this._cleanup = Pure.outsideClick(host, () => this.hide());
+    },
+    hide() {
+      if (this._cleanup) { this._cleanup(); this._cleanup = null; }
+      if (this.host) { this.host.remove(); this.host = null; }
+    },
+  };
+
+  // ============================================================
+  // §19.6  STASH  (划选暂存：本页攒多段，最后一次批量存入；刷新即丢)
+  // ============================================================
+  const Stash = {
+    MAX: 50,
+    items: [],
+    _key() { return 'orb::stash::' + Pure.hash(String(location.href || '').split('#')[0]); },
+    load() {
+      try {
+        const raw = sessionStorage.getItem(this._key());
+        if (!raw) return;
+        const obj = JSON.parse(raw);
+        if (obj && Array.isArray(obj.items)) {
+          this.items = obj.items.filter((it) => it && it.id && typeof it.text === 'string');
+        }
+      } catch (e) { this.items = []; }
+    },
+    persist() {
+      try { sessionStorage.setItem(this._key(), JSON.stringify({ v: 1, items: this.items })); } catch (e) { /* 超限或沙箱禁用：降级为仅内存 */ }
+    },
+    add(text) {
+      const t = String(text || '').trim();
+      if (!t) return false;
+      if (this.items.length >= this.MAX) {
+        Toast.show('暂存已满（最多 ' + this.MAX + ' 条）', 2500, 'error');
+        return false;
+      }
+      this.items.push({ id: 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), text: t, ts: Date.now() });
+      this.persist();
+      this.paint();
+      return true;
+    },
+    remove(id) {
+      const i = this.items.findIndex((it) => it.id === id);
+      if (i < 0) return;
+      this.items.splice(i, 1);
+      this.persist();
+      this.paint();
+      if (StashPop.host) StashPop.refresh();
+    },
+    clear() {
+      this.items = [];
+      this.persist();
+      this.paint();
+      if (StashPop.host) StashPop.refresh();
+    },
+    // 批量落库：一行一条，走默认保存服务的「记录」口径（不写 frontmatter）
+    async saveAll() {
+      if (!this.items.length) return;
+      const body = this.items.map((it) => '- ' + it.text.replace(/\r?\n+/g, ' ').trim()).join('\n') + '\n';
+      const vars = Pure.getTemplateVars({ title: document.title || '划选暂存', content: body });
+      const parts = { vars: vars, bodyTpl: '{{content}}', action: 'note' };
+      await Services.Notes.save(parts);
+      const n = this.items.length;
+      this.clear();
+      Toast.show('已存入 ' + n + ' 条', 2200, 'info');
+    },
+    paint() {
+      const ball = FloatBtn.ball;
+      if (!ball) return;
+      const badge = ball.querySelector('.orb-badge');
+      if (!badge) return;
+      const n = this.items.length;
+      if (!n) { badge.style.display = 'none'; return; }
+      badge.style.display = 'block';
+      badge.textContent = n > 99 ? '99+' : String(n);
+    },
+  };
+
+  // 暂存面板：逐条查看/删除，一键全部存入
+  const StashPop = {
+    host: null,
+    _cleanup: null,
+    show(anchor) {
+      this.hide();
+      this.host = document.createElement('div');
+      this.host.className = 'orb-stash-pop';
+      this.host.setAttribute('data-orb-panel', '1');
+      document.body.appendChild(this.host);
+      this.refresh();
+      const ax = anchor ? anchor.x : FloatBtn.x();
+      const ay = anchor ? anchor.y : FloatBtn.y();
+      requestAnimationFrame(() => {
+        const w = 260, h = this.host.offsetHeight;
+        let tx = ax - 22 - w;
+        if (tx < 8) tx = 8;
+        const ty = Math.max(8, Math.min(window.innerHeight - h - 8, ay - h / 2));
+        this.host.style.left = tx + 'px';
+        this.host.style.top = ty + 'px';
+        this.host.classList.add('show');
+      });
+      this._cleanup = Pure.outsideClick(this.host, () => this.hide());
+    },
+    refresh() {
+      if (!this.host) return;
+      const self = this;
+      this.host.innerHTML = '';
+      const hd = document.createElement('div');
+      hd.className = 'orb-sp-hd';
+      const title = document.createElement('span');
+      title.textContent = '划选暂存 · ' + Stash.items.length + ' 条';
+      hd.appendChild(title);
+      if (Stash.items.length) {
+        const clr = document.createElement('span');
+        clr.className = 'orb-sp-clr';
+        clr.textContent = '清空';
+        clr.onclick = (ev) => { ev.stopPropagation(); Stash.clear(); };
+        hd.appendChild(clr);
+      }
+      this.host.appendChild(hd);
+
+      const list = document.createElement('div');
+      list.className = 'orb-sp-list';
+      if (!Stash.items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'orb-sp-empty';
+        empty.textContent = '还没有暂存 — 划选后点「暂存」';
+        list.appendChild(empty);
+      } else {
+        Stash.items.forEach((it) => {
+          const row = document.createElement('div');
+          row.className = 'orb-sp-item';
+          const txt = document.createElement('div');
+          txt.className = 'orb-sp-txt';
+          txt.textContent = it.text;
+          const del = document.createElement('span');
+          del.className = 'orb-sp-del';
+          del.textContent = '×';
+          del.title = '删除这条';
+          del.onclick = (ev) => { ev.stopPropagation(); Stash.remove(it.id); };
+          row.appendChild(txt);
+          row.appendChild(del);
+          list.appendChild(row);
+        });
+      }
+      this.host.appendChild(list);
+
+      const ft = document.createElement('div');
+      ft.className = 'orb-sp-ft';
+      const save = document.createElement('span');
+      save.className = 'orb-sp-btn primary';
+      save.textContent = '全部存入';
+      save.onclick = async (ev) => {
+        ev.stopPropagation();
+        if (!Stash.items.length) return;
+        const svcs = Services.Notes._configuredProviders();
+        if (!svcs.length) { Toast.show('还没有配置保存服务', 2500, 'error'); return; }
+        save.textContent = '保存中…';
+        try {
+          await Stash.saveAll();
+          self.refresh();
+        } catch (e) {
+          save.textContent = '全部存入';
+          Toast.show('保存失败: ' + (e.message || e), 3500, 'error');
+        }
+      };
+      ft.appendChild(save);
+      this.host.appendChild(ft);
+    },
+    hide() {
+      if (this._cleanup) { this._cleanup(); this._cleanup = null; }
+      if (this.host) { this.host.remove(); this.host = null; }
+    },
+  };
+
+  // ============================================================
   // §21  SUB BALLS  (cascading radial)
   // ============================================================
   const SubBalls = {
@@ -3258,6 +3799,14 @@ textarea:focus{border-color:#6a85ff;box-shadow:0 0 0 2px rgba(106,133,255,.18);}
       const text = String(sel.toString() || '').trim();
       const threshold = (Config.data.selection && Config.data.selection.threshold) || 2;
       const wantMode = text.length >= threshold ? 'selection' : 'global';
+      // 选区可能因点击浮球而消失：在文本非空时先克隆 Range，供批注加高亮复用
+      // 只在有非空选区时更新：点击浮球会让浏览器清空选区并触发一次空 selectionchange，
+      // 若此时把 range 置空，批注就拿不到刚选的位置了
+      if (text) {
+        try {
+          State.selectionRange = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+        } catch (e) { State.selectionRange = null; }
+      }
       if (wantMode === State.mode && text === State.selectionText) return;
       State.selectionText = text;
       State.mode = wantMode;
@@ -3276,6 +3825,7 @@ textarea:focus{border-color:#6a85ff;box-shadow:0 0 0 2px rgba(106,133,255,.18);}
     ],
     SELECTION: [
       { id: 'annotate',  name: '批注', icon: 'annotate' },
+      { id: 'stash',     name: '暂存', icon: 'stash' },
       { id: 'word',      name: '划词', icon: 'select' },
       { id: 'chat',      name: '对话', icon: 'chat' },
       { id: 'search',    name: '搜索', icon: 'search' },
@@ -3496,6 +4046,9 @@ textarea:focus{border-color:#6a85ff;box-shadow:0 0 0 2px rgba(106,133,255,.18);}
     // --- Selection ---
     async annotate() {
       const sel = State.selectionText || '';
+      // 选区可能已被点击浮球清掉，用 selectionchange 时留底的克隆
+      let range = null;
+      try { range = State.selectionRange ? State.selectionRange.cloneRange() : null; } catch (e) { range = null; }
       // busy 只在真正保存时持有:面板打开期间不阻塞其他动作
       InputPanel.open({
         title: '批注',
@@ -3504,17 +4057,31 @@ textarea:focus{border-color:#6a85ff;box-shadow:0 0 0 2px rgba(106,133,255,.18);}
         quote: sel,
         anchor: SubBalls.anchorOf('annotate') || { x: FloatBtn.x(), y: FloatBtn.y() },
         onSave: async (comment) => {
-          await this._run('annotate', async () => {
-            const vars = Pure.getTemplateVars({
-              selection: sel,
-              excerpt: sel.slice(0, 160),
-              comment: comment || '',
-            });
-            const bodyTpl = Config.data.notes.templates.annotate;
-            await Services.Notes.save({ vars, bodyTpl, action: 'annotate' });
-          }, '已批注');
+          // 高亮先落本地：即使没配保存服务，批注也留在原文上
+          let hl = null;
+          try { if (range) hl = Highlights.add(range, comment || ''); } catch (e) { hl = null; }
+          try {
+            await this._run('annotate', async () => {
+              const vars = Pure.getTemplateVars({
+                selection: sel,
+                excerpt: sel.slice(0, 160),
+                comment: comment || '',
+              });
+              const bodyTpl = Config.data.notes.templates.annotate;
+              await Services.Notes.save({ vars, bodyTpl, action: 'annotate' });
+            }, hl ? '已批注并高亮' : '已批注');
+          } catch (e) {
+            if (!hl) throw e;
+            Toast.show('已高亮（写入笔记失败：' + (e.message || e) + '）', 4000, 'error');
+          }
         },
       });
+    },
+    async stash() {
+      const sel = State.selectionText || '';
+      if (!sel.trim()) { Toast.show('请先划选一段文字', 2200, 'error'); return; }
+      if (!Stash.add(sel)) return;
+      Toast.show('已暂存（第 ' + Stash.items.length + ' 条）', 1600);
     },
     async wordAction() {
       // 划词面板已融合进对话面板：以 action 模式打开对话面板，
@@ -4137,6 +4704,9 @@ textarea:focus{border-color:#6a85ff;box-shadow:0 0 0 2px rgba(106,133,255,.18);}
     injectGlobalStyles();   // .sub, .search-pop, .orb-trans-line live in document.body
     FloatBtn.ensure();
     SubBalls.initSelectionWatch();
+    Highlights.init();
+    Stash.load();
+    Stash.paint();
     // manual 收起模式:子球点完不收起,外部点击也不收起,只点主球才收起。
     // 这里不再绑 mousedown 来 collapse。
     // Esc 仅关 dialog / card / search-pop(跟"展开"无关),不收起子球栈。
@@ -4186,7 +4756,7 @@ textarea:focus{border-color:#6a85ff;box-shadow:0 0 0 2px rgba(106,133,255,.18);}
 
   // Expose a small public surface for debugging / tests
   if (typeof globalThis !== 'undefined') {
-    globalThis.__ORB__ = { Pure, Storage, Config, Services, Icons, State, FloatBtn, SubBalls, AIDialog, Actions, PageTrans, SearchPop, InputPanel, Panel, Toast, ensureClipLibs, GM };
+    globalThis.__ORB__ = { Pure, Storage, Config, Services, Icons, State, FloatBtn, SubBalls, AIDialog, Actions, PageTrans, SearchPop, InputPanel, Panel, Toast, Highlights, HlPop, Stash, StashPop, ensureClipLibs, GM };
   }
 
   // Run if in browser
