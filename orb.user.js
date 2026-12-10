@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         orb
 // @namespace    orb-floating
-// @version      2.1.8
+// @version      2.1.9
 // @description  悬浮球:翻页/记录/剪藏/翻译/对话 + 划词批注/划词/对话/搜索
 // @author       orb
 // @match        *://*/*
@@ -1154,6 +1154,43 @@
         throw new Error('WebDAV 写入失败: HTTP ' + r.status + ' ' + ((r.responseText || '').slice(0, 400)));
       }
       return { ok: true, path, via: 'webdav' };
+    },
+    // 拉取滴答清单列表（供设置面板「获取清单」使用）
+    // 容错要点：/project 必须成功；/project/group 仅用于分组前缀，失败不影响清单可用
+    async listDIDAProjects(token) {
+      const tk = String(token || '').trim();
+      if (!tk) throw new Error('请先填写 API 口令');
+      const h = { 'Authorization': 'Bearer ' + tk, 'Accept': 'application/json' };
+      const readJson = (r, what) => {
+        const st = (r && r.status) || 0;
+        if (st < 200 || st >= 300) {
+          const body = String((r && r.responseText) || '').slice(0, 200);
+          throw new Error(what + ' HTTP ' + st + (body ? ' ' + body : ''));
+        }
+        const txt = (r && r.responseText) || '';
+        if (!txt.trim()) return [];
+        try { return JSON.parse(txt); } catch (e) { throw new Error(what + ' 返回非 JSON: ' + txt.slice(0, 120)); }
+      };
+      const rp = await GM.request({ method: 'GET', url: 'https://api.dida365.com/open/v1/project', headers: h });
+      let plist = readJson(rp, '清单接口');
+      if (!Array.isArray(plist)) plist = [];
+      // 分组信息可选：失败/超时都不应导致整个获取失败
+      let glist = [];
+      try {
+        const rg = await GM.request({ method: 'GET', url: 'https://api.dida365.com/open/v1/project/group', headers: h, timeout: 15000 });
+        const parsed = readJson(rg, '分组接口');
+        if (Array.isArray(parsed)) glist = parsed;
+      } catch (e) { /* 分组只是展示前缀，忽略 */ }
+      const gmap = {};
+      glist.forEach((g) => { if (g && g.id) gmap[g.id] = g.name || ''; });
+      const opts = plist
+        .filter((pr) => pr && pr.id)
+        .map((pr) => {
+          const g = (pr.groupId && gmap[pr.groupId]) || '';
+          return { id: pr.id, name: (g ? g + ' / ' : '') + (pr.name || pr.id) };
+        });
+      opts.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      return opts;
     },
     async _saveDIDA(parts) {
       const p = Config.data.notes.dida;
@@ -3835,20 +3872,7 @@ textarea:focus{border-color:#6a85ff;box-shadow:0 0 0 2px rgba(106,133,255,.18);}
       if (!sel) return;
       Toast.show('获取清单中…', 1200);
       try {
-        const h = { 'Authorization': 'Bearer ' + p.token, 'Accept': 'application/json' };
-        const [rp, rg] = await Promise.all([
-          GM.request({ method: 'GET', url: 'https://api.dida365.com/open/v1/project', headers: h }),
-          GM.request({ method: 'GET', url: 'https://api.dida365.com/open/v1/project/group', headers: h }),
-        ]);
-        const ok = (r) => { if (r.status < 200 || r.status >= 300) throw new Error('HTTP ' + r.status + ' ' + String(r.responseText || '').slice(0, 300)); return JSON.parse(r.responseText || '[]'); };
-        const plist = ok(rp), glist = ok(rg);
-        const gmap = {};
-        (glist || []).forEach((g) => { if (g && g.id) gmap[g.id] = g.name || ''; });
-        const opts = (plist || []).map((pr) => {
-          const g = (pr.groupId && gmap[pr.groupId]) || '';
-          return { id: pr.id, name: (g ? g + ' / ' : '') + (pr.name || pr.id) };
-        });
-        opts.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+        const opts = await Services.Notes.listDIDAProjects(p.token);
         sel.innerHTML = '<option value="">— 未选择 —</option>' + opts.map((o) => '<option value="' + Pure.escHtml(o.id) + '">' + Pure.escHtml(o.name) + '</option>').join('');
         if (p.projectId && opts.some((o) => o.id === p.projectId)) sel.value = p.projectId;
         if (opts.length === 0) Toast.show('未找到清单，请先在滴答中创建', 3000);
@@ -3871,7 +3895,7 @@ textarea:focus{border-color:#6a85ff;box-shadow:0 0 0 2px rgba(106,133,255,.18);}
         const sel = root.querySelector('#sel-dida-project');
         if (sel) {
           c.notes.dida.projectId = sel.value;
-          const opt = sel.selectedOptions && sel.selectedOptions[0];
+          const opt = (sel.selectedOptions && sel.selectedOptions[0]) || (sel.options && sel.options[sel.selectedIndex]);
           c.notes.dida.projectName = opt ? opt.textContent.trim() : '';
         }
       }
